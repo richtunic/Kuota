@@ -1,5 +1,10 @@
 # HANDOFF
 
+## 2026-12-15 — PR #2 de @Exodo0
+
+Integrado el descubrimiento de Node y npm en src-tauri/src/main.rs para la próxima actualización. Se conserva 1.0.12 y su historial de releases. Pasaron build, lint, formato y 12 pruebas en macOS. Las funciones aisladas pasaron el tipado para Windows x64. La compilación cruzada completa se detuvo en ring por falta de assert.h. El autor probó su versión original en Windows. Verificar la integración final desde la bandeja en Windows al preparar la release.
+Migraciones de Local, Test, Staging y Producción sin pendientes para este cambio.
+
 ## Actualización 2026-10-29: reapertura de Desktop en macOS — Kuota 1.0.12
 
 - Se eliminó la espera fija de 800 ms: Kuota sondea el proceso principal hasta que termina y comprueba su aparición tras open.

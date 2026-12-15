@@ -9,7 +9,7 @@ mod windows_codex_login;
 use serde::Serialize;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -729,35 +729,100 @@ pub(crate) fn locate_command(command: &str) -> Option<PathBuf> {
         }
     }
 
-    if let Ok(home) = std::env::var("HOME") {
-        for command_name in &command_names {
-            candidates.push(
-                PathBuf::from(&home)
-                    .join(".npm-global/bin")
-                    .join(command_name),
-            );
-            candidates.push(PathBuf::from(&home).join(".local/bin").join(command_name));
-            candidates.push(
-                PathBuf::from(&home)
-                    .join(".nvm/current/bin")
-                    .join(command_name),
-            );
+    for dir in node_manager_dirs() {
+        for name in &command_names {
+            candidates.push(dir.join(name));
         }
     }
-
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        for command_name in &command_names {
-            candidates.push(PathBuf::from(&appdata).join("npm").join(command_name));
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+        for name in &command_names {
+            candidates.push(Path::new(dir).join(name));
         }
     }
+    candidates.into_iter().find(|path| path.is_file())
+}
 
-    for command_name in &command_names {
-        candidates.push(PathBuf::from("/opt/homebrew/bin").join(command_name));
-        candidates.push(PathBuf::from("/usr/local/bin").join(command_name));
-        candidates.push(PathBuf::from("/usr/bin").join(command_name));
+fn node_manager_dirs() -> Vec<PathBuf> {
+    manager_dirs(|key| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    })
+}
+
+fn manager_dirs(env: impl Fn(&str) -> Option<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut bases = Vec::new();
+    if let Some(active) = env("FNM_MULTISHELL_PATH") {
+        dirs.push(active.join("bin"));
+        dirs.push(active);
     }
+    bases.extend(env("FNM_DIR"));
+    if let Some(volta) = env("VOLTA_HOME") {
+        dirs.push(volta.join("bin"));
+    }
+    let mut nvm = env("NVM_DIR");
+    for home in [env("USERPROFILE"), env("HOME")].into_iter().flatten() {
+        bases.push(home.join(".local/share/fnm"));
+        bases.push(home.join(".fnm"));
+        bases.push(home.join("Library/Application Support/fnm"));
+        nvm.get_or_insert_with(|| home.join(".nvm"));
+    }
+    for root in [env("APPDATA"), env("LOCALAPPDATA")].into_iter().flatten() {
+        bases.push(root.join("fnm"));
+    }
+    // Prefer configured aliases across all roots before scanning installed versions.
+    for base in &bases {
+        dirs.push(base.join("aliases/default/bin"));
+        dirs.push(base.join("aliases/default"));
+    }
+    for home in [env("USERPROFILE"), env("HOME")].into_iter().flatten() {
+        dirs.push(home.join(".volta/bin"));
+        dirs.push(home.join(".npm-global/bin"));
+        dirs.push(home.join(".local/bin"));
+    }
+    for root in [env("LOCALAPPDATA"), env("APPDATA")].into_iter().flatten() {
+        dirs.push(root.join("Volta/bin"));
+    }
+    if let Some(root) = env("APPDATA") {
+        dirs.push(root.join("npm"));
+    }
+    if let Some(root) = &nvm {
+        dirs.push(root.join("current/bin"));
+    }
+    for base in bases {
+        for version in installed_versions(&base.join("node-versions")) {
+            dirs.push(version.join("installation/bin"));
+            dirs.push(version.join("installation"));
+        }
+    }
+    if let Some(root) = nvm {
+        for version in installed_versions(&root.join("versions/node")) {
+            dirs.push(version.join("bin"));
+        }
+    }
+    dirs.retain(|dir| dir.is_dir() && std::env::join_paths([dir]).is_ok());
+    dirs
+}
 
-    candidates.into_iter().find(|path| path.exists())
+fn installed_versions(root: &Path) -> Vec<PathBuf> {
+    let mut versions = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let parts = name
+                .trim_start_matches('v')
+                .split('.')
+                .map(str::parse::<u32>)
+                .collect::<Result<Vec<_>, _>>();
+            if let Ok(parts) = parts {
+                versions.push((parts, entry.path()));
+            }
+        }
+    }
+    versions.sort_unstable_by(|a, b| b.cmp(a));
+    versions.into_iter().map(|(_, path)| path).collect()
 }
 
 fn command_variants(command: &str) -> Vec<String> {
@@ -841,7 +906,11 @@ fn npm_command(npm: PathBuf) -> Result<Command, String> {
 
 #[cfg(target_os = "windows")]
 fn resolve_npm_cli(npm: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
-    let node = locate_node_exe()?;
+    let node = npm
+        .parent()
+        .map(|dir| dir.join("node.exe"))
+        .filter(|p| p.is_file())
+        .or_else(locate_node_exe)?;
     let mut candidates = Vec::new();
 
     if let Some(prefix) = npm.parent() {
@@ -880,6 +949,12 @@ fn locate_node_exe() -> Option<PathBuf> {
             candidates.push(dir.join("node.exe"));
         }
     }
+
+    candidates.extend(
+        node_manager_dirs()
+            .into_iter()
+            .map(|dir| dir.join("node.exe")),
+    );
 
     if let Ok(program_files) = std::env::var("ProgramFiles") {
         candidates.push(PathBuf::from(program_files).join("nodejs").join("node.exe"));
@@ -980,6 +1055,49 @@ mod tests {
         macos_codex_desktop_running, parse_codex_auth_accounts, rollout_reports_exhaustion,
         CodexAuthAccount,
     };
+
+    #[test]
+    fn manager_priority_and_version_fallback() {
+        let root = std::env::temp_dir().join(format!(
+            "kuota-managers-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let paths = [
+            "active/bin",
+            "volta/bin",
+            "custom/aliases/default/bin",
+            "roaming/fnm/aliases/default",
+            "custom/node-versions/v24.10.0/installation/bin",
+            "custom/node-versions/v24.9.0/installation/bin",
+            "nvm/versions/node/v22.0.0/bin",
+        ]
+        .map(|path| root.join(path));
+        for path in &paths {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let dirs = super::manager_dirs(|key| {
+            Some(root.join(match key {
+                "FNM_MULTISHELL_PATH" => "active",
+                "VOLTA_HOME" => "volta",
+                "FNM_DIR" => "custom",
+                "APPDATA" => "roaming",
+                "NVM_DIR" => "nvm",
+                _ => return None,
+            }))
+        });
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            dirs.into_iter()
+                .filter(|p| paths.contains(p))
+                .collect::<Vec<_>>(),
+            paths
+        );
+    }
 
     fn account(five_hours: Option<&str>, weekly: Option<&str>) -> CodexAuthAccount {
         CodexAuthAccount {
@@ -1207,14 +1325,7 @@ pub(crate) fn extended_path() -> String {
         parts.extend(std::env::split_paths(&path));
     }
 
-    if let Ok(home) = std::env::var("HOME") {
-        parts.push(PathBuf::from(&home).join(".npm-global/bin"));
-        parts.push(PathBuf::from(&home).join(".local/bin"));
-    }
-
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        parts.push(PathBuf::from(appdata).join("npm"));
-    }
+    parts.extend(node_manager_dirs());
 
     #[cfg(target_os = "windows")]
     if let Some(codex_bin_dir) = windows_codex_native_bin_dir() {
@@ -1225,7 +1336,14 @@ pub(crate) fn extended_path() -> String {
     parts.push(PathBuf::from("/usr/local/bin"));
     parts.push(PathBuf::from("/usr/bin"));
 
-    std::env::join_paths(parts)
+    // Dedup while preserving order
+    let mut seen = std::collections::HashSet::new();
+    let deduped: Vec<PathBuf> = parts
+        .into_iter()
+        .filter(|p| seen.insert(p.clone()))
+        .collect();
+
+    std::env::join_paths(deduped)
         .map(|path| path.to_string_lossy().to_string())
         .unwrap_or_default()
 }

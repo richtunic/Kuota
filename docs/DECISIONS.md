@@ -1,5 +1,9 @@
 # DECISIONS
 
+## 2026-12-15 — Instalaciones de Node en aplicaciones de escritorio
+
+Mantener PATH primero y compartir las rutas adicionales entre la búsqueda de comandos, node.exe y el entorno de los procesos hijos. Priorizar la sesión activa y los alias antes de recorrer versiones por orden numérico descendente. En Windows usar el node.exe junto a npm cuando exista para evitar mezclar instalaciones.
+
 Fecha: 2026-10-29
 Decisión: Publicar la espera y verificación de reapertura de Desktop en Kuota 1.0.12.
 Motivo: El usuario confirmó que el cambio de cuenta con la compilación local ahora vuelve a abrir ChatGPT/Codex. El arreglo necesita llegar a usuarios instalados mediante el actualizador firmado.

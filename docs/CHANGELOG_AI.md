@@ -1,5 +1,9 @@
 # CHANGELOG_AI
 
+## 2026-12-15 — Próxima actualización
+
+PR #2 de @Exodo0. Kuota detecta fnm y Volta al abrir desde la bandeja y busca versiones instaladas de nvm en Unix. Prueba de prioridad con rutas temporales. Sin nuevas dependencias, cambios de sesión ni migraciones. Build, lint, formato y 12 pruebas correctos en macOS. Pendiente la prueba integrada en Windows.
+
 Fecha: 2026-10-29
 Tarea: Preparar Kuota 1.0.12 con la corrección de reapertura de ChatGPT/Codex.
 Cambios: Versiones sincronizadas en npm, Cargo, Tauri y Acerca de. Notas bilingües en `docs/releases/v1.0.12.md`; el fix espera el cierre real y verifica que Desktop reaparezca.
